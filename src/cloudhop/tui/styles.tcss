@@ -1,0 +1,193 @@
+/* CloudHop TUI styles. Use CSS comments only in this file. */
+
+Screen {
+    layout: vertical;
+}
+
+.title {
+    text-style: bold;
+    padding: 0 1;
+}
+
+.hint {
+    color: $text-muted;
+    padding: 0 1;
+}
+
+.panel {
+    border: round $primary;
+    padding: 0 1;
+    height: auto;
+}
+
+.panel-title {
+    text-style: bold;
+    color: $accent;
+}
+
+.buttons {
+    height: auto;
+    padding: 0 1;
+    dock: bottom;
+    margin-bottom: 1;
+}
+
+.buttons Button {
+    margin-right: 1;
+}
+
+.row {
+    height: auto;
+}
+
+.half {
+    width: 1fr;
+}
+
+#body {
+    height: 1fr;
+}
+
+#rclone-status {
+    padding: 0 1;
+    height: auto;
+}
+
+.side-panel {
+    width: 1fr;
+    height: auto;
+    border: round $primary;
+    padding: 0 1;
+}
+
+.side-panel Input {
+    margin-top: 1;
+}
+
+#connect-new {
+    height: auto;
+    border: round $secondary;
+    padding: 0 1;
+}
+
+#connect-new Select {
+    width: 28;
+}
+
+#connect-new Input {
+    width: 24;
+}
+
+#sessions-panel {
+    height: 1fr;
+    border: round $secondary;
+    padding: 0 1;
+}
+
+#sessions-table {
+    height: 1fr;
+}
+
+#scan-summary {
+    height: 1fr;
+    padding: 0 1;
+}
+
+.scan-status {
+    padding: 0 1;
+    height: auto;
+}
+
+#plan-controls {
+    height: auto;
+    padding: 0 1;
+}
+
+#plan-controls Label {
+    padding: 1 1 0 1;
+}
+
+#plan-controls Input {
+    width: 22;
+}
+
+#plan-controls Select {
+    width: 44;
+}
+
+#plan-controls-2 {
+    height: auto;
+    padding: 0 1;
+}
+
+#plan-controls-2 Input {
+    width: 1fr;
+}
+
+#plan-status {
+    padding: 0 1;
+    height: auto;
+}
+
+#plan-tabs {
+    height: 1fr;
+}
+
+.tree-pane {
+    width: 1fr;
+    height: 1fr;
+    border: round $primary;
+}
+
+#roles-table {
+    height: 12;
+}
+
+DataTable {
+    height: 1fr;
+}
+
+#transfer-progress {
+    padding: 1 1;
+    height: auto;
+}
+
+#transfer-stats {
+    padding: 0 1;
+    height: auto;
+}
+
+#transfer-log {
+    height: 1fr;
+    border: round $secondary;
+}
+
+#dup-detail {
+    height: 12;
+    border: round $secondary;
+    padding: 0 1;
+}
+
+#cleanup-controls {
+    height: auto;
+    padding: 0 1;
+}
+
+#cleanup-controls Label {
+    padding: 1 1 0 1;
+}
+
+#cleanup-folders {
+    height: 1fr;
+    border: round $primary;
+}
+
+#cleanup-result {
+    height: auto;
+    max-height: 12;
+    padding: 0 1;
+}
+
+#btn-confirm-clean {
+    background: $error;
+}
