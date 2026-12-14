@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# CloudHop local state, tokens, sessions, reports, and demo sandboxes
+.cloudhop/
+cloudhop_demo/
+*.db
+*.sqlite
+*.sqlite3
+credentials.json
+tokens.json
+.env
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
