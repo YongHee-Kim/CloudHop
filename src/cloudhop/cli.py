@@ -198,7 +198,7 @@ def migrate(
     by_date: bool = typer.Option(True, "--by-date/--no-by-date"),
     media_root: Optional[str] = typer.Option(None),
     date_pattern: Optional[str] = typer.Option(None),
-    concurrency: Optional[int] = typer.Option(None, help="Parallel transfers (default from config, 4)"),
+    concurrency: Optional[int] = typer.Option(None, help="Parallel transfers (default from config, 8)"),
     cleanup_folder: list[str] = typer.Option([], "--cleanup-folder", help="Source folder to clean after verification"),
     permanent: bool = typer.Option(False, "--permanent", help="Delete permanently instead of Trash (dangerous)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation"),
@@ -258,6 +258,7 @@ def sessions() -> None:
 def resume(
     plan_id: str = typer.Argument(..., help="Plan id from 'cloudhop sessions'"),
     retry_failed: bool = typer.Option(False, "--retry-failed", help="Also retry files that failed"),
+    concurrency: Optional[int] = typer.Option(None, help="Parallel transfers (default from config, 8)"),
     tui: bool = typer.Option(False, "--tui", help="Resume inside the interactive wizard"),
 ) -> None:
     """Resume an interrupted migration. Verified files are never transferred again."""
@@ -276,7 +277,7 @@ def resume(
         async with make_client() as client:
             s = RcloneRepo(RepoSpec("source", header["source_fs"], header["source_type"]), client)
             t = RcloneRepo(RepoSpec("target", header["target_fs"], header["target_type"]), client)
-            engine = TransferEngine(store, s, t, concurrency=load_config().concurrency,
+            engine = TransferEngine(store, s, t, concurrency=concurrency or load_config().concurrency,
                                     on_progress=_progress_printer(), rules=load_rules())
             return await engine.run(retry_failed=retry_failed)
 

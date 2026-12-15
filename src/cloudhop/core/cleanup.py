@@ -9,6 +9,7 @@ view is never trusted.
 
 from __future__ import annotations
 
+import asyncio
 import posixpath
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -96,6 +97,7 @@ async def execute_cleanup(
     use_trash: bool = True,
     granular: bool = False,
     dry_run: bool = False,
+    concurrency: int = 8,
 ) -> CleanupResult:
     result = CleanupResult()
     if not folders:
@@ -103,6 +105,7 @@ async def execute_cleanup(
     fresh = store.get_actions()  # re-read: never trust the UI's copy
     trash_tag = f"cloudhop-{store.plan_id}"
     seen: set[str] = set()
+    to_delete: list[TransferAction] = []
     for action in fresh:
         if action.action_id in seen or action.status is ActionStatus.CLEANED_UP:
             continue
@@ -115,14 +118,23 @@ async def execute_cleanup(
         if dry_run:
             result.deleted.append(action.source_path)
             continue
-        try:
-            note = await source.delete_file(action.source_path, use_trash=use_trash, trash_tag=trash_tag)
-            store.mark_cleaned_up(action.action_id)
-            result.deleted.append(action.source_path)
-            if note and note not in result.notes and not note.startswith("moved to .cloudhop"):
-                result.notes.append(note)
-        except Exception as exc:  # noqa: BLE001
-            result.failed.append((action.source_path, f"{type(exc).__name__}: {exc}"))
+        to_delete.append(action)
+
+    if to_delete:
+        sem = asyncio.Semaphore(max(1, concurrency))
+
+        async def delete_one(action: TransferAction) -> None:
+            async with sem:
+                try:
+                    note = await source.delete_file(action.source_path, use_trash=use_trash, trash_tag=trash_tag)
+                    store.mark_cleaned_up(action.action_id)
+                    result.deleted.append(action.source_path)
+                    if note and note not in result.notes and not note.startswith("moved to .cloudhop"):
+                        result.notes.append(note)
+                except Exception as exc:  # noqa: BLE001
+                    result.failed.append((action.source_path, f"{type(exc).__name__}: {exc}"))
+
+        await asyncio.gather(*(delete_one(a) for a in to_delete))
     if source.backend_type == "local" and use_trash and result.deleted and not dry_run:
         result.notes.append(
             f"local files moved to {posixpath.join('.cloudhop', 'trash', trash_tag)} inside the source folder"

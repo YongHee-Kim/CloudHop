@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import mimetypes
 import os
@@ -131,7 +132,15 @@ class RcloneClient(ABC):
     async def about(self, fs: str) -> dict[str, Any]: ...
 
     @abstractmethod
-    async def copyfile(self, src_fs: str, src_remote: str, dst_fs: str, dst_remote: str) -> None: ...
+    async def copyfile(
+        self,
+        src_fs: str,
+        src_remote: str,
+        dst_fs: str,
+        dst_remote: str,
+        *,
+        ignore_existing: bool = False,
+    ) -> None: ...
 
     @abstractmethod
     async def movefile(self, src_fs: str, src_remote: str, dst_fs: str, dst_remote: str) -> None: ...
@@ -185,7 +194,7 @@ class CliRcloneClient(RcloneClient):
     async def lsjson(self, fs: str, *, recursive: bool = True, hashes: bool = True) -> list[dict[str, Any]]:
         args = ["lsjson", "--files-only", "--metadata"]
         if recursive:
-            args.append("--recursive")
+            args.extend(["--recursive", "--fast-list"])
         if hashes:
             args.append("--hash")
         out = await self._run(*args, fs)
@@ -213,8 +222,16 @@ class CliRcloneClient(RcloneClient):
         out = await self._run("about", "--json", fs, timeout=60)
         return json.loads(out.decode("utf-8") or "{}")
 
-    async def copyfile(self, src_fs: str, src_remote: str, dst_fs: str, dst_remote: str) -> None:
-        await self._run(
+    async def copyfile(
+        self,
+        src_fs: str,
+        src_remote: str,
+        dst_fs: str,
+        dst_remote: str,
+        *,
+        ignore_existing: bool = False,
+    ) -> None:
+        args = [
             "copyto",
             join_fs(src_fs, src_remote),
             join_fs(dst_fs, dst_remote),
@@ -224,7 +241,10 @@ class CliRcloneClient(RcloneClient):
             "--stats-one-line",
             "--stats",
             "1s",
-        )
+        ]
+        if ignore_existing:
+            args.append("--ignore-existing")
+        await self._run(*args)
 
     async def movefile(self, src_fs: str, src_remote: str, dst_fs: str, dst_remote: str) -> None:
         await self._run("moveto", join_fs(src_fs, src_remote), join_fs(dst_fs, dst_remote))
@@ -263,7 +283,13 @@ class DaemonRcloneClient(RcloneClient):
         await self.daemon.stop()
 
     async def lsjson(self, fs: str, *, recursive: bool = True, hashes: bool = True) -> list[dict[str, Any]]:
-        opt = {"recurse": recursive, "filesOnly": True, "showHash": hashes, "metadata": True}
+        opt = {
+            "recurse": recursive,
+            "fastList": recursive,
+            "filesOnly": True,
+            "showHash": hashes,
+            "metadata": True,
+        }
         data = await self.daemon.call("operations/list", {"fs": fs, "remote": "", "opt": opt})
         return list(data.get("list") or [])
 
@@ -285,11 +311,24 @@ class DaemonRcloneClient(RcloneClient):
     async def about(self, fs: str) -> dict[str, Any]:
         return await self.daemon.call("operations/about", {"fs": fs})
 
-    async def copyfile(self, src_fs: str, src_remote: str, dst_fs: str, dst_remote: str) -> None:
-        await self.daemon.call(
-            "operations/copyfile",
-            {"srcFs": src_fs, "srcRemote": src_remote, "dstFs": dst_fs, "dstRemote": dst_remote},
-        )
+    async def copyfile(
+        self,
+        src_fs: str,
+        src_remote: str,
+        dst_fs: str,
+        dst_remote: str,
+        *,
+        ignore_existing: bool = False,
+    ) -> None:
+        params: dict[str, Any] = {
+            "srcFs": src_fs,
+            "srcRemote": src_remote,
+            "dstFs": dst_fs,
+            "dstRemote": dst_remote,
+        }
+        if ignore_existing:
+            params["_config"] = {"IgnoreExisting": True}
+        await self.daemon.call("operations/copyfile", params)
 
     async def movefile(self, src_fs: str, src_remote: str, dst_fs: str, dst_remote: str) -> None:
         await self.daemon.call(
@@ -451,10 +490,20 @@ class LocalPythonClient(RcloneClient):
         usage = shutil.disk_usage(probe)
         return {"total": usage.total, "used": usage.used, "free": usage.free}
 
-    async def copyfile(self, src_fs: str, src_remote: str, dst_fs: str, dst_remote: str) -> None:
+    async def copyfile(
+        self,
+        src_fs: str,
+        src_remote: str,
+        dst_fs: str,
+        dst_remote: str,
+        *,
+        ignore_existing: bool = False,
+    ) -> None:
         src, dst = self._path(src_fs, src_remote), self._path(dst_fs, dst_remote)
         if not src.is_file():
             raise RcloneError(f"object not found: {src_remote}", returncode=404)
+        if ignore_existing and dst.exists():
+            return
 
         def do() -> None:
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -522,6 +571,11 @@ class RcloneRepo:
     def __init__(self, spec: RepoSpec, client: RcloneClient) -> None:
         self.spec = spec
         self.client = client
+        sig = inspect.signature(client.copyfile)
+        self._supports_ignore_existing = (
+            "ignore_existing" in sig.parameters
+            or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        )
 
     @property
     def fs(self) -> str:
@@ -589,8 +643,18 @@ class RcloneRepo:
         entry["Path"] = path
         return item_from_lsjson(entry, repo=self.spec.label)
 
-    async def copy_to(self, src_path: str, dest: "RcloneRepo", dst_path: str) -> None:
-        await self.client.copyfile(self.fs, src_path, dest.fs, dst_path)
+    async def copy_to(
+        self,
+        src_path: str,
+        dest: "RcloneRepo",
+        dst_path: str,
+        *,
+        ignore_existing: bool = False,
+    ) -> None:
+        if ignore_existing and self._supports_ignore_existing:
+            await self.client.copyfile(self.fs, src_path, dest.fs, dst_path, ignore_existing=True)
+        else:
+            await self.client.copyfile(self.fs, src_path, dest.fs, dst_path)
 
     async def read_bytes(self, path: str) -> bytes:
         return await self.client.cat(self.fs, path)

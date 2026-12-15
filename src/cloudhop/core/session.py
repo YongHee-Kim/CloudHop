@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS actions (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_actions_status ON actions(status);
+CREATE INDEX IF NOT EXISTS idx_actions_kind_status_seq ON actions(kind, status, seq);
 CREATE TABLE IF NOT EXISTS clusters (
     cluster_id TEXT PRIMARY KEY,
     data_json TEXT NOT NULL,
@@ -134,6 +135,9 @@ class SessionStore:
                 conn = sqlite3.connect(f"{self.path.as_uri()}?mode=ro", uri=True, timeout=30.0)
             else:
                 conn = sqlite3.connect(self.path, timeout=30.0)
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                conn.execute("PRAGMA temp_store=MEMORY")
             conn.row_factory = sqlite3.Row
             try:
                 yield conn
@@ -341,6 +345,37 @@ class SessionStore:
     def set_state(self, state: str) -> None:
         with self._connect() as conn:
             conn.execute("UPDATE header SET state=?, updated_at=?", (state, _now()))
+
+    def ensure_indexes(self) -> None:
+        """Create performance indexes on older session DBs (safe, backward-compatible)."""
+        with self._connect() as conn:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_actions_kind_status_seq ON actions(kind, status, seq)"
+            )
+
+    def progress_stats(self) -> dict[str, int]:
+        """Single-query aggregate counts and byte totals for TransferProgress."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN kind = 'copy' THEN 1 ELSE 0 END) AS total_copies,
+                    SUM(CASE WHEN kind = 'copy' AND status IN ('verified', 'cleaned_up') THEN 1 ELSE 0 END) AS verified,
+                    SUM(CASE WHEN kind = 'copy' AND status = 'failed' THEN 1 ELSE 0 END) AS failed,
+                    SUM(CASE WHEN kind = 'copy' AND status IN ('pending', 'in_progress') THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped,
+                    SUM(CASE WHEN kind = 'skip' AND dup_verified != 0 THEN 1 ELSE 0 END) AS dup_verified,
+                    SUM(CASE WHEN kind = 'copy' AND size > 0 THEN size ELSE 0 END) AS bytes_total,
+                    SUM(CASE WHEN kind = 'copy' AND status IN ('verified', 'cleaned_up') AND size > 0 THEN size ELSE 0 END) AS bytes_done
+                FROM actions
+                """
+            ).fetchone()
+        if row is None:
+            return {
+                "total_copies": 0, "verified": 0, "failed": 0, "pending": 0,
+                "skipped": 0, "dup_verified": 0, "bytes_total": 0, "bytes_done": 0,
+            }
+        return {k: int(row[k] or 0) for k in row.keys()}
 
     def counts(self) -> dict[str, int]:
         with self._connect() as conn:

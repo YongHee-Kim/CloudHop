@@ -397,3 +397,55 @@ def test_empty_selected_destination_folder_receives_media_directly():
     plan = build_plan(src, [], source_fs="onedrive:", target_fs="gdrive:", source_type="onedrive",
                       target_type="drive")
     assert plan.copy_actions[0].target_path == "Google Photos/2026/07/20260721_063651.jpg"
+
+
+async def test_disjoint_hash_staged_copy_avoids_second_download(tmp_path):
+    """OneDrive (quickxor) -> Drive (md5) hashes locally during transfer with zero hashsum downloads."""
+    src, dst = tmp_path / "od", tmp_path / "gd"
+    (src / "Pictures" / "Camera Roll").mkdir(parents=True)
+    (src / "Pictures" / "Camera Roll" / "IMG_20240101_000000.jpg").write_bytes(b"photo-bytes" * 50)
+    dst.mkdir()
+
+    class CountingClient(LocalPythonClient):
+        def __init__(self, hash_types_by_fs):
+            super().__init__(hash_types_by_fs)
+            self.hashsum_calls = 0
+            self.stat_calls = 0
+
+        async def hashsum(self, fs, remote, algorithm, *, download=True):
+            self.hashsum_calls += 1
+            return await super().hashsum(fs, remote, algorithm, download=download)
+
+        async def stat(self, fs, remote, *, hashes=True):
+            self.stat_calls += 1
+            return await super().stat(fs, remote, hashes=hashes)
+
+    client = CountingClient({str(src): ("quickxor",), str(dst): ("md5",)})
+    s = RcloneRepo(RepoSpec("source", str(src), "onedrive"), client)
+    t = RcloneRepo(RepoSpec("target", str(dst), "drive"), client)
+    items = await s.list_items()
+    plan = build_plan(items, [], source_fs=s.fs, target_fs=t.fs, source_type="onedrive", target_type="drive")
+    store = SessionStore.create(plan)
+    progress = await TransferEngine(store, s, t).run()
+    assert progress.verified == 1 and progress.failed == 0
+    assert client.hashsum_calls == 0  # no second download!
+    assert client.stat_calls == 1  # only post-copy stat, no wasted pre-copy stat!
+    verified = store.get_actions(ActionStatus.VERIFIED)[0]
+    assert verified.verified_algorithm == "md5" and verified.verified_hash
+
+
+def test_session_progress_stats_and_ensure_indexes(tmp_path):
+    src = [
+        CloudItem("a", "a.txt", 10, hashes=FileHashes(md5="x"), repo="source"),
+        CloudItem("b", "b.txt", 20, hashes=FileHashes(md5="y"), repo="source"),
+    ]
+    plan = build_plan(src, [], source_fs="s", target_fs="t", source_type="local", target_type="local")
+    store = SessionStore.create(plan, tmp_path)
+    store.ensure_indexes()
+    store.mark_verified(plan.copy_actions[0].action_id, "md5", "x")
+    stats = store.progress_stats()
+    assert stats["total_copies"] == 2
+    assert stats["verified"] == 1
+    assert stats["pending"] == 1
+    assert stats["bytes_total"] == 30
+    assert stats["bytes_done"] == 10

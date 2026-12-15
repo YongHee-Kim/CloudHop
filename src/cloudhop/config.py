@@ -104,7 +104,7 @@ def save_rules(rules: OrganizationRules, path: Path | None = None) -> Path:
 @dataclass
 class AppConfig:
     rclone_path: str | None = None
-    concurrency: int = 4
+    concurrency: int = 8
     use_daemon: bool = True
     takeout_json_reads: int = 2000  # max Takeout sidecars to read for capture dates
 

@@ -18,6 +18,21 @@ import httpx
 from .runner import GLOBAL_BACKEND_FLAGS, RcloneError
 
 
+# Performance flags applied to `rclone rcd`: larger upload chunks for Google Drive
+# and OneDrive (50M is an exact multiple of OneDrive's 320KiB requirement), larger
+# stream buffer, and higher checker parallelism for listings.
+DAEMON_PERF_FLAGS: list[str] = [
+    "--buffer-size",
+    "32M",
+    "--checkers",
+    "16",
+    "--drive-chunk-size",
+    "64M",
+    "--onedrive-chunk-size",
+    "50M",
+]
+
+
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -58,6 +73,7 @@ class RcloneDaemon:
             "3",
             "--low-level-retries",
             "10",
+            *DAEMON_PERF_FLAGS,
             *GLOBAL_BACKEND_FLAGS,
             *self.extra_args,
         ]
@@ -72,6 +88,7 @@ class RcloneDaemon:
             base_url=self.url,
             auth=(self.user, self.password),
             timeout=httpx.Timeout(None, connect=5.0),
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=64),
         )
         deadline = asyncio.get_running_loop().time() + timeout
         last_error: Exception | None = None

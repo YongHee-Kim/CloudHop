@@ -174,7 +174,10 @@ async def test_daemon_client_over_mock_transport():
     copy_body = next(b for p, b in seen if p == "/operations/copyfile")
     assert copy_body == {"srcFs": "onedrive:", "srcRemote": "a.jpg", "dstFs": "gdrive:", "dstRemote": "b.jpg"}
     list_body = next(b for p, b in seen if p == "/operations/list")
-    assert list_body["opt"]["showHash"] and list_body["opt"]["recurse"]
+    assert list_body["opt"]["showHash"] and list_body["opt"]["recurse"] and list_body["opt"]["fastList"]
+    await client.copyfile("onedrive:", "a.jpg", "gdrive:", "b.jpg", ignore_existing=True)
+    ignore_body = [b for p, b in seen if p == "/operations/copyfile"][-1]
+    assert ignore_body["_config"] == {"IgnoreExisting": True}
     await daemon._http.aclose()
 
 
@@ -242,9 +245,14 @@ async def test_real_rclone_cli_and_daemon_local_roundtrip(tmp_path):
             items = await s.list_items()
             assert [i.path for i in items] == ["sub folder/a #1.txt"]
             assert items[0].hashes.md5 == "5d41402abc4b2a76b9719d911017c592"
-            await s.copy_to("sub folder/a #1.txt", t, f"out {client.kind}/b.txt")
+            await s.copy_to("sub folder/a #1.txt", t, f"out {client.kind}/b.txt", ignore_existing=True)
             stat = await t.stat_item(f"out {client.kind}/b.txt")
             assert stat is not None and stat.size == 5 and stat.hashes.sha256
+            # Verify ignore_existing=True never overwrites an existing different file.
+            occupied = dst / f"out {client.kind}" / "keep.txt"
+            occupied.write_bytes(b"existing-content")
+            await s.copy_to("sub folder/a #1.txt", t, f"out {client.kind}/keep.txt", ignore_existing=True)
+            assert occupied.read_bytes() == b"existing-content"
             assert await t.stat_item("nope.txt") is None
             assert await s.hashsum("sub folder/a #1.txt", "quickxor") == _quickxor(b"hello")
             await t.write_bytes(".cloudhop/layout.json", b'{"tool":"cloudhop"}')
