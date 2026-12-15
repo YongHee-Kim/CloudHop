@@ -212,3 +212,52 @@ The tests cover:
 Layout: `src/cloudhop/rclone/` (runner, daemon, backend, conventions), `src/cloudhop/core/` (media,
 organizer, comparator, session, transfer, cleanup, reports, demo, pipeline), `src/cloudhop/tui/` (app and screens),
 `src/cloudhop/cli.py`.
+
+### Build a standalone `cloudhop.exe` (Windows)
+
+```powershell
+pip install -e ".[build]"
+.\packaging\build.ps1
+```
+
+This writes a single `dist\cloudhop.exe` (about 19 MB) that runs without Python installed.
+rclone is still needed on the target machine. The exe is built for the CPU of the Python that
+built it, so ARM64 Python produces an ARM64-only exe.
+
+The script signs the exe when the maintainer's local `signing\` folder is present. That folder is
+git-ignored and never pushed. Everyone else should use `-NoSign`.
+
+### Releasing
+
+The version lives in one place: `__version__` in `src/cloudhop/__init__.py`.
+
+1. Set `__version__`, commit, then tag and push:
+   ```powershell
+   git tag v1.0.0
+   git push origin main v1.0.0
+   ```
+2. The **Release** workflow (`.github/workflows/release.yml`) runs the tests, builds unsigned
+   `cloudhop-<version>-windows-x64.exe` and `-windows-arm64.exe`, and creates a **draft** release.
+   It fails if the tag doesn't match `__version__`.
+3. Download both exes from the draft into one folder and sign them locally:
+   ```powershell
+   .\signing\sign-release.ps1 $HOME\Downloads\cloudhop-1.0.0
+   ```
+   This signs each exe, then writes `SHA256SUMS.txt` and copies the public certificate into the folder.
+4. On the draft release page, delete the two unsigned exes and upload the signed exes,
+   `SHA256SUMS.txt` and `CloudHop-CodeSigning.cer`. Then click **Publish release**.
+
+No signing key, certificate or password is stored on GitHub.
+
+### Trusting the signed exe on another Windows machine
+
+The exes are signed with a self-signed certificate. Download `CloudHop-CodeSigning.cer` from the
+release, then in **PowerShell as Administrator**:
+
+```powershell
+Import-Certificate -FilePath .\CloudHop-CodeSigning.cer -CertStoreLocation Cert:\LocalMachine\Root
+Import-Certificate -FilePath .\CloudHop-CodeSigning.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+```
+
+`Get-AuthenticodeSignature .\cloudhop-1.0.0-windows-x64.exe` should then report `Status : Valid`.
+Only install the certificate on machines you control. SmartScreen may still warn on downloads.

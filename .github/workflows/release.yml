@@ -1,0 +1,105 @@
+# Build unsigned Windows x64 + ARM64 executables.
+#
+# - Push a tag like v1.0.0  -> test, build both exes, and create a DRAFT GitHub Release with them.
+# - Run manually (Actions tab -> Release -> Run workflow) -> test and build only; exes are kept as
+#   workflow artifacts.
+#
+# Code signing is deliberately NOT done here: no certificate or key is stored on GitHub.
+# Sign the downloaded exes locally, upload them to the draft release, then publish it
+# (see "Releasing" in README.md).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: ${{ matrix.arch }}
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,build]"
+
+      - name: Check tag matches version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $version = python -c "import cloudhop; print(cloudhop.__version__)"
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match cloudhop.__version__ ($version)."
+          }
+
+      - name: Test
+        run: python -m pytest -q
+
+      - name: Build exe (unsigned)
+        run: ./packaging/build.ps1 -NoSign -Python python
+
+      - name: Smoke test and rename
+        id: exe
+        run: |
+          $version = python -c "import cloudhop; print(cloudhop.__version__)"
+          $out = ./dist/cloudhop.exe --version
+          if ($LASTEXITCODE -ne 0 -or "$out" -notmatch [regex]::Escape($version)) {
+            throw "Smoke test failed: '$out'"
+          }
+          $name = "cloudhop-$version-windows-${{ matrix.arch }}.exe"
+          Move-Item ./dist/cloudhop.exe "./dist/$name"
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudhop-windows-${{ matrix.arch }}
+          path: dist/${{ steps.exe.outputs.name }}
+          if-no-files-found: error
+
+  draft-release:
+    name: Draft release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/*.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "CloudHop $TAG" \
+            --notes "Windows builds for x64 and ARM64. Requires rclone (see README).
+
+          These files are UNSIGNED until the maintainer replaces them with signed builds."

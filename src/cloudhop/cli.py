@@ -35,8 +35,21 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _version_callback(value: bool) -> None:
+    if value:
+        from . import __version__
+
+        console.print(f"cloudhop {__version__}")
+        raise typer.Exit()
+
+
 @app.callback(invoke_without_command=True)
-def main_callback(ctx: typer.Context) -> None:
+def main_callback(
+    ctx: typer.Context,
+    version: bool = typer.Option(
+        False, "--version", help="Show the CloudHop version and exit.", callback=_version_callback, is_eager=True
+    ),
+) -> None:
     """Launch the interactive 6-step wizard when no subcommand is given."""
     if ctx.invoked_subcommand is None:
         from .tui.app import run_tui

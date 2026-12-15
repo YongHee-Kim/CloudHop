@@ -27,3 +27,10 @@ tokens.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Code-signing private keys
+*.pfx
+*.p12
+# Local-only code signing: certificate, scripts and notes never go to GitHub
+signing/
+*.cer

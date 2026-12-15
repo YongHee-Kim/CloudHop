@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloudhop"
-version = "0.3.0"
+dynamic = ["version"]
 description = "rclone-powered, structure-aware cloud-to-cloud migration wizard (OneDrive <-> Google Drive and 50+ clouds)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -20,6 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+build = ["pyinstaller>=6.10"]
 
 [project.scripts]
 cloudhop = "cloudhop.cli:main"
@@ -34,3 +35,6 @@ cloudhop = ["tui/*.tcss"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.setuptools.dynamic]
+version = { attr = "cloudhop.__version__" }
